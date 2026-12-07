@@ -21,3 +21,4 @@
 ^\.clang-format-ignore$
 ^src/vendor/update-libbacktrace\.sh$
 ^src/vendor/libbacktrace\.patch$
+^src/vendor/libbacktrace\.tmp\.
