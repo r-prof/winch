@@ -31,13 +31,13 @@ It is explicitly not trying to:
 - Act as a profiler.
   winch takes one trace at the point where it is called, it does not sample the stack over time.
 - Match native and R frames exactly.
-  The correspondence is a heuristic that scans the R sources along the call chain for `.Call()` and `.External()`.
+  The correspondence is a heuristic that scans the R sources along the call chain for [`.Call()`](https://rdrr.io/r/base/CallExternal.html) and [`.External()`](https://rdrr.io/r/base/CallExternal.html).
 - Report file and line information.
   A native frame carries a function name, an instruction pointer, and the path of the shared library it came from.
 - Read the process memory map itself.
   Mapping instruction pointers back to shared libraries is procmaps' job, and winch calls into it.
 - Collect symbols for more than one shared library at a time on Windows,
-  where the library is chosen with `winch_init_library()`.
+  where the library is chosen with [`winch_init_library()`](https://r-prof.github.io/winch/reference/winch_init_library.html).
 
 ## Installation
 
