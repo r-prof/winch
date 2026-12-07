@@ -3,3 +3,4 @@
 *.dll
 build/
 local/
+libbacktrace.tmp.*/

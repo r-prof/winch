@@ -15,6 +15,8 @@ cd "$(dirname "$0")"
 # Work next to the vendored tree, so that the final swap is a rename on one file system.
 tmp=$(mktemp -d ./libbacktrace.tmp.XXXXXX)
 trap 'rm -rf "$tmp"' EXIT
+# dash skips the EXIT trap when a signal kills the script, so turn signals into a normal exit.
+trap 'exit 1' INT TERM HUP
 
 git init -q --bare "$tmp/git"
 git -C "$tmp/git" fetch -q --depth 1 "$url" "$rev"
