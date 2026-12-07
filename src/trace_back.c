@@ -6,10 +6,8 @@
 #include <backtrace-supported.h>
 #endif
 
-
 SEXP winch_trace_back_unwind(void);
 SEXP winch_trace_back_backtrace(void);
-
 
 SEXP winch_trace_back(SEXP method) {
   if (TYPEOF(method) != INTSXP) {
