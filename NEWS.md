@@ -1,5 +1,12 @@
 <!-- NEWS.md is maintained by https://fledge.cynkra.com, contributors should not edit this file -->
 
+# winch 0.1.3.9023 (2026-12-03)
+
+## Chore
+
+- Auto-update from GitHub Actions (#160).
+
+
 # winch 0.1.3.9022 (2026-11-28)
 
 ## Chore
