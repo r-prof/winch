@@ -1,5 +1,85 @@
 <!-- NEWS.md is maintained by https://fledge.cynkra.com, contributors should not edit this file -->
 
+# winch 0.1.3.9023 (2026-12-03)
+
+## Chore
+
+- Auto-update from GitHub Actions (#160).
+
+
+# winch 0.1.3.9022 (2026-11-28)
+
+## Chore
+
+- Declare every vignette builder in DESCRIPTION (#156).
+
+- Tidy DESCRIPTION with usethis::use_tidy_description() (#155).
+
+## Continuous integration
+
+- Sync the workflows with cynkra/cynkratemplate (#154).
+
+
+# winch 0.1.3.9021 (2026-11-27)
+
+## Continuous integration
+
+- Sync the workflows with cynkra/cynkratemplate (#152).
+
+
+# winch 0.1.3.9020 (2026-10-11)
+
+## Chore
+
+- Auto-update from GitHub Actions (#150).
+
+
+# winch 0.1.3.9019 (2026-09-29)
+
+## Bug fixes
+
+### ci
+
+- Restore the custom `before-install` action (#147).
+
+## Chore
+
+- Auto-update from GitHub Actions (#149).
+
+- Auto-update from GitHub Actions (#118).
+
+## Continuous integration
+
+- Run coverage checks after pkgdown push.
+
+
+# winch 0.1.3.9018 (2026-09-26)
+
+## Documentation
+
+- Autolink the inline code in the README's prose (#145).
+
+- State the goals and non-goals (#141).
+
+- Harmonize README and pkgdown front page rendering (#139).
+
+- Break lines at meaning boundaries (#140).
+
+- Harmonize README and pkgdown front page rendering (#139).
+
+## fledge
+
+- Bump version to 0.1.3.9018 (#146).
+
+- Bump version to 0.1.3.9017 (#144).
+
+## Uncategorized
+
+- Refactor(ci): Serve the revdep scripts with the actions instead of copying them (cynkra/cynkratemplate#149).
+
+- Fix(revdep2): Let a slice with no packages check nothing instead of failing (cynkra/cynkratemplate#150).
+
+
 # winch 0.1.3.9017 (2026-09-13)
 
 ## Chore
