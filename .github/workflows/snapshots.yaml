@@ -6,6 +6,10 @@
 # The two Linux artifacts must agree, because the architecture is not part of the snapshot's path.
 on:
   workflow_dispatch:
+  # TEMPORARY: a workflow can only be dispatched once it exists on the default branch.
+  # Remove when the snapshots are committed.
+  push:
+    branches: [claude/trace-snapshots]
 
 name: snapshots
 
