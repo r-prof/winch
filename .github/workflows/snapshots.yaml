@@ -1,0 +1,107 @@
+# Records the snapshots of tests/testthat/test-trace_back-snapshot.R, one for each operating system.
+#
+# The workflow does not push.
+# Download the artifacts of a run, for example with `gh run download <run-id>`,
+# and commit `<os>/trace_back-snapshot.md` from each of them to `tests/testthat/_snaps/`.
+# The two Linux artifacts must agree, because the architecture is not part of the snapshot's path.
+on:
+  workflow_dispatch:
+
+name: snapshots
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  snapshots:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60 # no runs measured yet
+
+    name: "snapshots: ${{ matrix.os }}"
+
+    permissions:
+      contents: read
+
+    strategy:
+      fail-fast: false
+      matrix:
+        # The runners of R-CMD-check.yaml, with the current R release only:
+        # frames that depend on the version of R are normalized away,
+        # and R-CMD-check.yaml compares the snapshots with all other versions.
+        # Not windows-11-arm: winch_available() is FALSE there.
+        os:
+          - ubuntu-26.04
+          - ubuntu-26.04-arm
+          - macos-latest
+          - windows-latest
+
+    env:
+      # Without this, the test is skipped on platforms without a snapshot.
+      WINCH_RECORD_SNAPSHOTS: "true"
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Run the repository-specific before-install steps
+        uses: ./.github/workflows/custom/before-install
+        if: hashFiles('.github/workflows/custom/before-install/action.yml') != ''
+
+      # Same inputs as in R-CMD-check.yaml, to share the cache
+      - name: Install R and the package dependencies
+        uses: cynkra/cynkratemplate/.github/actions/install@main
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          cache-version: rcc-full-1
+          needs: build, check
+
+      - name: Run the repository-specific after-install steps
+        uses: ./.github/workflows/custom/after-install
+        if: hashFiles('.github/workflows/custom/after-install/action.yml') != ''
+
+      # To judge the normalization.
+      # Compiles without optimization, which the install action turns off;
+      # the steps up to the installation of the package reuse this build.
+      - name: Show a raw trace
+        env:
+          PKG_BUILD_EXTRA_FLAGS: "true"
+        run: |
+          options(width = 200)
+          pkgload::load_all()
+          print(winch_call(function() winch_trace_back()))
+        shell: Rscript {0}
+
+      # Existing snapshots are removed first, so that the artifact only contains the new one.
+      # On CI, testthat writes a new snapshot but also reports a failure, which is ignored here.
+      - name: Record the snapshot
+        run: |
+          file <- "trace_back-snapshot"
+          unlink(Sys.glob(file.path("tests/testthat/_snaps/*", paste0(file, ".md"))))
+          testthat::test_local(filter = paste0("^", file, "$"), stop_on_failure = FALSE)
+          new <- Sys.glob(file.path("tests/testthat/_snaps/*", paste0(file, ".md")))
+          stopifnot(length(new) == 1)
+          writeLines(readLines(new))
+        shell: Rscript {0}
+
+      - name: Compare with fresh sessions
+        run: |
+          for i in 1 2 3 4 5; do
+            Rscript -e 'testthat::test_local(filter = "^trace_back-snapshot$")'
+          done
+        shell: bash
+
+      # Compiled with optimization, as in R CMD check
+      - name: Compare with the installed package
+        run: |
+          R CMD INSTALL --preclean .
+          Rscript -e 'testthat::test_local(filter = "^trace_back-snapshot$", load_package = "installed")'
+        shell: bash
+
+      - name: Upload the snapshots
+        uses: actions/upload-artifact@v7
+        with:
+          name: snapshots-${{ matrix.os }}
+          path: tests/testthat/_snaps
+          if-no-files-found: error
