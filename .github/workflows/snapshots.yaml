@@ -9,7 +9,7 @@ on:
   # TEMPORARY: a workflow can only be dispatched once it exists on the default branch.
   # Remove when the snapshots are committed.
   push:
-    branches: [claude/trace-snapshots]
+    branches: [claude/trace-snapshots-before-update]
 
 name: snapshots
 
