@@ -30,6 +30,7 @@ SEXP init_backtrace(const char* argv0, int force);
 export void R_init_winch(DllInfo* dll) {
   R_registerRoutines(dll, NULL, CallEntries, NULL, NULL);
   R_useDynamicSymbols(dll, FALSE);
+  R_forceSymbols(dll, TRUE);
 }
 
 SEXP winch_init_library(SEXP argv0, SEXP force) {
