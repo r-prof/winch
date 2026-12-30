@@ -10,9 +10,13 @@
 #include <backtrace.h>
 #include "build/libbacktrace/config.h"
 
-void *backtrace_state;
+void* backtrace_state;
 
-static void backtrace_error_callback_full(void *vdata, const char *msg, int errnum) {
+static void backtrace_error_callback_full(
+  void* vdata,
+  const char* msg,
+  int errnum
+) {
   Rf_error("backtrace failed: %s", msg);
 }
 
@@ -29,19 +33,22 @@ SEXP init_backtrace(const char* argv0, int force) {
   }
 #endif
 
-  backtrace_state = backtrace_create_state(
-    argv0, 0, backtrace_error_callback_full, NULL
-  );
+  backtrace_state =
+    backtrace_create_state(argv0, 0, backtrace_error_callback_full, NULL);
   return Rf_ScalarLogical(init_backtrace_return);
 }
 
-void cb_error(void* data, const char *msg, int errnum) {
+void cb_error(void* data, const char* msg, int errnum) {
   Rf_error("libbacktrace: %d: %s", errnum, msg);
 }
 
-int cb_increment_size(void *data, uintptr_t pc,
-                      const char *filename, int lineno,
-                      const char *function) {
+int cb_increment_size(
+  void* data,
+  uintptr_t pc,
+  const char* filename,
+  int lineno,
+  const char* function
+) {
   R_xlen_t* size = (R_xlen_t*)data;
   ++*size;
   return 0;
@@ -52,10 +59,13 @@ typedef struct {
   R_xlen_t pos;
 } cb_get_name_ip_t;
 
-void cb_get_name_from_syminfo(void *data, uintptr_t pc,
-                              const char *symname,
-                              uintptr_t symval,
-                              uintptr_t symsize) {
+void cb_get_name_from_syminfo(
+  void* data,
+  uintptr_t pc,
+  const char* symname,
+  uintptr_t symval,
+  uintptr_t symsize
+) {
   cb_get_name_ip_t* cb_data = (cb_get_name_ip_t*)data;
 
   SEXP out = cb_data->out;
@@ -68,13 +78,15 @@ void cb_get_name_from_syminfo(void *data, uintptr_t pc,
   }
 }
 
-void cb_ignore_name_from_syminfo(void* data, const char *msg, int errnum) {
-}
+void cb_ignore_name_from_syminfo(void* data, const char* msg, int errnum) {}
 
-int cb_get_name_ip(void *data, uintptr_t pc,
-                   const char *filename, int lineno,
-                   const char *function) {
-
+int cb_get_name_ip(
+  void* data,
+  uintptr_t pc,
+  const char* filename,
+  int lineno,
+  const char* function
+) {
   cb_get_name_ip_t* cb_data = (cb_get_name_ip_t*)data;
 
   SEXP out = cb_data->out;
@@ -104,8 +116,11 @@ int cb_get_name_ip(void *data, uintptr_t pc,
 
     // Best effort
     backtrace_syminfo(
-      backtrace_state, pc,
-      cb_get_name_from_syminfo, cb_ignore_name_from_syminfo, data
+      backtrace_state,
+      pc,
+      cb_get_name_from_syminfo,
+      cb_ignore_name_from_syminfo,
+      data
     );
   }
 
@@ -133,7 +148,7 @@ SEXP winch_trace_back_backtrace(void) {
   return out;
 }
 
-#else // #ifdef HAVE_LIBBACKTRACE
+#else  // #ifdef HAVE_LIBBACKTRACE
 
 SEXP init_backtrace(const char* argv0, int force) {
   return R_NilValue;
@@ -143,4 +158,4 @@ SEXP winch_trace_back_backtrace(void) {
   Rf_error("libbacktrace not supported on this platform.");
 }
 
-#endif // #ifdef HAVE_LIBBACKTRACE
+#endif  // #ifdef HAVE_LIBBACKTRACE
