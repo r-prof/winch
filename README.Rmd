@@ -42,15 +42,13 @@ winch aims to:
 It is explicitly not trying to:
 
 - Act as a profiler.
-  winch takes one trace at the point where it is called, it does not sample the stack over time.
+  This package takes one trace at the point where it is called, it does not sample the stack over time.
 - Match native and R frames exactly.
   The correspondence is a heuristic that scans the R sources along the call chain for `.Call()` and `.External()`.
 - Report file and line information.
   A native frame carries a function name, an instruction pointer, and the path of the shared library it came from.
 - Read the process memory map itself.
-  Mapping instruction pointers back to shared libraries is procmaps' job, and winch calls into it.
-- Collect symbols for more than one shared library at a time on Windows,
-  where the library is chosen with `winch_init_library()`.
+  Mapping instruction pointers back to shared libraries is done by procmaps, and winch calls into it.
 
 
 ## Installation
@@ -72,7 +70,7 @@ pak::pak("r-prof/winch")
 
 ## Example
 
-Below is an example where an R function calls into C which calls back into R. 
+Below is an example where an R function calls into C which calls back into R.
 Note the second-to-last entry in the trace:
 
 ```{r example}
@@ -145,7 +143,7 @@ The native traces are embedded as artificial calls into the R stack trace.
 ## Limitations
 
 - The matching will not be perfect, but it may still lead to faster discovery of the cause of an error.
-- On Windows winch only works on x64, and there the traces can be obtained only for one shared library at a time. 
+- On Windows winch only works on x64, and there the traces can be obtained only for one shared library at a time.
 See `winch_init_library()` for details.
 
 ---
