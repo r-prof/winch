@@ -18,7 +18,7 @@ permissions: {}
 jobs:
   snapshots:
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60 # no runs measured yet
+    timeout-minutes: 15 # the longest job of the recording run took about 3 minutes
 
     name: "snapshots: ${{ matrix.os }}"
 
@@ -62,8 +62,10 @@ jobs:
         if: hashFiles('.github/workflows/custom/after-install/action.yml') != ''
 
       # To judge the normalization.
-      # Compiles without optimization, which the install action turns off;
-      # the steps up to the installation of the package reuse this build.
+      # Compiles with pkgbuild's debug flags for load_all(), which include -O0,
+      # unlike the optimized build of an installed package.
+      # The install action disables these flags, this step enables them again.
+      # The steps up to the installation of the package reuse this build.
       - name: Show a raw trace
         env:
           PKG_BUILD_EXTRA_FLAGS: "true"

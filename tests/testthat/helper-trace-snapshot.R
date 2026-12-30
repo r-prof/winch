@@ -2,7 +2,7 @@
 # for all machines, compilers and R versions of one operating system.
 #
 # The result has one row for each change of the shared library,
-# from the deepest call of winch_call() to the outermost.
+# from the R code called by the deepest winch_call() to the outermost winch_call().
 normalize_trace <- function(trace) {
   # The path depends on the installation, and pkgload uses a temporary directory.
   # R is a shared library or the executable, depending on how it was configured.
@@ -11,7 +11,7 @@ normalize_trace <- function(trace) {
   library[is.na(library)] <- "<unknown>"
 
   # Compilers append suffixes to the names of functions that they clone or split.
-  func <- sub("[.](constprop|isra|part|cold|lto_priv|llvm)[.].*$|[.]cold$", "", trace$func)
+  func <- sub("[.](constprop|isra|part|cold|lto_priv|llvm|localalias)[.].*$|[.](cold|localalias)$", "", trace$func)
   # A static function, inlined or not, depending on the optimization level.
   func[func %in% "do_winch_call"] <- "winch_call"
   # Only these two are functions that every compiler must keep.
@@ -51,12 +51,13 @@ trace_variant <- function() {
   tolower(Sys.info()[["sysname"]])
 }
 
-# A new snapshot is a failure on CI and a warning elsewhere.
-# Skip on platforms without a snapshot, unless asked to record one,
+# Skips on platforms for which no snapshot has been recorded, unless asked to record one,
 # see .github/workflows/snapshots.yaml.
-skip_if_no_trace_snapshot <- function(file) {
-  path <- test_path("_snaps", trace_variant(), paste0(file, ".md"))
-  if (!file.exists(path) && Sys.getenv("WINCH_RECORD_SNAPSHOTS") != "true") {
-    skip(paste0("No trace snapshot for ", trace_variant()))
+# The platforms are listed here instead of looking for the file,
+# so that a deleted or renamed snapshot is a failure on CI and not a skipped test.
+skip_if_trace_variant_not_recorded <- function() {
+  recorded <- c("darwin", "linux", "windows")
+  if (!(trace_variant() %in% recorded) && Sys.getenv("WINCH_RECORD_SNAPSHOTS") != "true") {
+    skip(paste0("No trace snapshot recorded for ", trace_variant()))
   }
 }
