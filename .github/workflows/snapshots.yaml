@@ -3,6 +3,8 @@
 # The workflow does not push.
 # Download the artifacts of a run, for example with `gh run download <run-id>`,
 # and commit `<os>/trace_back-snapshot.md` from each of them to `tests/testthat/_snaps/`.
+# The step that records also prints the snapshot to the log.
+# For an operating system that is new here, also add it to `recorded` in tests/testthat/helper-trace-snapshot.R.
 # The two Linux artifacts must agree, because the architecture is not part of the snapshot's path.
 on:
   workflow_dispatch:
@@ -18,7 +20,7 @@ permissions: {}
 jobs:
   snapshots:
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15 # the longest job of the recording run took about 3 minutes
+    timeout-minutes: 60 # longest job seen: 25 min with a slow package mirror, typically 3 min
 
     name: "snapshots: ${{ matrix.os }}"
 
@@ -39,7 +41,7 @@ jobs:
           - windows-latest
 
     env:
-      # Without this, the test is skipped on platforms without a snapshot.
+      # Without this, the test is skipped on an operating system that is not listed as recorded yet.
       WINCH_RECORD_SNAPSHOTS: "true"
 
     steps:
