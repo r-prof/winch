@@ -1,2 +1,9 @@
 DEBUG = true
+
+# Tell the vendored configure that <windows.h> and <tlhelp32.h> are missing, so that HAVE_WINDOWS_H and HAVE_TLHELP32_H stay undefined.
+# With them, pecoff.c reads every loaded module and treats the given file as the process executable.
+# It also registers a DLL load notification that is never unregistered and outlives this DLL.
+# Without them, it reads only the file passed to backtrace_create_state(), with base address 0, as before the update.
+LIBBACKTRACE_CONFIGURE_VARS = ac_cv_header_windows_h=no ac_cv_header_tlhelp32_h=no
+
 include Makevars.configure
