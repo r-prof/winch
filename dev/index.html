@@ -84,6 +84,25 @@
 
 <p>Winch provides stack traces for call chains that cross between R and C function calls. This is a useful tool for developers of R packages where a substantial portion of the code is C or C++.</p>
 <div class="section level2">
+<h2 id="goals-and-non-goals">Goals and non-goals<a class="anchor" aria-label="anchor" href="#goals-and-non-goals"></a>
+</h2>
+<p>winch aims to:</p>
+<ul>
+<li>Obtain the native stack trace of the running process and return it as a plain data frame, one row per native frame.</li>
+<li>Splice those native frames into R’s own backtrace, so that a call chain that crosses from R into C and back reads as a single trace.</li>
+<li>Work on the platforms R packages are developed on: Linux, macOS, and Windows on x64.</li>
+<li>Install without a system unwinder: libbacktrace is bundled, libunwind is used only where <code>./configure</code> finds it.</li>
+<li>Stay a light dependency for packages that want native traces: only lifecycle and procmaps are imported.</li>
+</ul>
+<p>It is explicitly not trying to:</p>
+<ul>
+<li>Act as a profiler. This package takes one trace at the point where it is called, it does not sample the stack over time.</li>
+<li>Match native and R frames exactly. The correspondence is a heuristic that scans the R sources along the call chain for <code><a href="https://rdrr.io/r/base/CallExternal.html" class="external-link">.Call()</a></code> and <code><a href="https://rdrr.io/r/base/CallExternal.html" class="external-link">.External()</a></code>.</li>
+<li>Report file and line information. A native frame carries a function name, an instruction pointer, and the path of the shared library it came from.</li>
+<li>Read the process memory map itself. Mapping instruction pointers back to shared libraries is done by procmaps, and winch calls into it.</li>
+</ul>
+</div>
+<div class="section level2">
 <h2 id="installation">Installation<a class="anchor" aria-label="anchor" href="#installation"></a>
 </h2>
 <p>Install the released version of winch from <a href="https://cran.r-project.org/" class="external-link">CRAN</a> with:</p>
