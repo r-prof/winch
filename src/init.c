@@ -45,7 +45,7 @@ export void R_unload_winch(DllInfo* dll) {
 // this is also how .C() calls a routine with one argument.
 // Such a call is harmless, it only disables the feature.
 static const R_CMethodDef CEntries[] = {
-  { "R_unload_winch", (DL_FUNC)&R_unload_winch, 1, NULL },
+  { "R_unload_winch", (DL_FUNC)(void (*)(void))R_unload_winch, 1, NULL },
 
   { NULL, NULL, 0, NULL }
 };

@@ -31,7 +31,7 @@ R's own report (\verb{*** caught segfault ***}) still appears,
 and the process ends as it would have ended otherwise.
 Signals that are ignored when this function is called remain ignored.
 If the cause of a fault disappears while the trace is printed,
-the process continues, as it would under a debugger.
+the process can continue if no handler was active before.
 
 A process prints at most three traces.
 It can survive a signal if the handler that was active before repairs the cause,

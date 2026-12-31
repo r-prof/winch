@@ -75,8 +75,8 @@ static void add_name(const char* x) {
     line[line_length++] = x[i];
   }
   if (i == MAX_NAME && x[i] != '\0') {
-    // Don't cut a multibyte character in UTF-8 in half
-    while (i > 0 && ((unsigned char)x[i] & 0xc0) == 0x80) {
+    // Don't cut a multibyte character in UTF-8 in half, it has up to four bytes
+    while (i > MAX_NAME - 3 && ((unsigned char)x[i] & 0xc0) == 0x80) {
       --i;
       --line_length;
     }
@@ -474,7 +474,8 @@ static void collect_frames(void* context) {
 // if the interrupted address is not in a function.
 // Shows at least where this happened, before the frames of the handler.
 // If the address is in memory that is mapped but not executable,
-// the unwinder can also stop right there, only the caller is missing then.
+// the unwinder can also stop right there, or follow the frame pointers.
+// Only the caller is missing then.
 static void add_interrupted_frame(void* context) {
   uintptr_t pc = interrupted_pc(context);
   if (pc == UNKNOWN_PC) {
@@ -483,13 +484,14 @@ static void add_interrupted_frame(void* context) {
 
   if (start_pc != UNKNOWN_PC) {
     insert_frame(0, pc);
-  } else if (n_frames != 1 || frames[0] != pc) {
+  } else if (n_frames == 0 || frames[0] != pc) {
     return;
   }
 
   if (!is_in_code(pc)) {
     uintptr_t caller = interrupted_return_address(context) - 1;
-    if (is_in_code(caller)) {
+    int is_known = n_frames > 1 && frames[1] == caller;
+    if (!is_known && is_in_code(caller)) {
       insert_frame(1, caller);
     }
   }
