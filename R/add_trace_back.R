@@ -9,14 +9,10 @@
 #'
 #' @param trace An rlang traceback as returned by [rlang::trace_back()].
 #'
-#' @return
-#' The `trace`, with frames from the native stack trace inserted between its R calls
-#' and `"winch_trace"` prepended to its class.
-#' `trace` is returned unchanged if native stack traces are not available
-#' (see [winch_available()]),
-#' if no native code is found on the stack,
-#' or, with a warning, if R's shared library is not found in the native stack trace.
-#' Apart from that warning and the deprecation notice, there are no lasting side effects.
+#' @return The `trace`, with native stack frames added and class `"winch_trace"` prepended.
+#'   If there is nothing to add, or native stack traces are not available (see [winch_available()]),
+#'   `trace` is returned unchanged,
+#'   with a warning if R's shared library is not found in the native stack trace.
 #'
 #' @export
 #' @keywords internal
