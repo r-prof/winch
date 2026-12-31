@@ -611,8 +611,15 @@ static volatile sig_atomic_t enabled = 0;
 // afterwards the handler only passes on the signal.
 #define MAX_TRACES 3
 
-// Only changed by the thread that has set `busy`
+// How many traces have been completed, and by which process?
+// A child created by fork() inherits the values, but has its own limit.
+// Only changed by the thread that has set `busy`, and when enabling.
 static volatile int n_traces = 0;
+static volatile pid_t traces_pid = 0;
+
+static int has_traces_left(void) {
+  return n_traces < MAX_TRACES || traces_pid != getpid();
+}
 
 // Set by the one thread that prints a trace, or uses `recover` otherwise
 static volatile int busy = 0;
@@ -825,7 +832,8 @@ static void crash_handler(int sig, siginfo_t* info, void* context) {
     ++slot;
   }
 
-  if (enabled) {
+  // Checked first: the lock is slow if several threads often take signals
+  if (enabled && has_traces_left()) {
     // If several threads crash at the same time, let the first one finish,
     // because the handler called at the end usually terminates the process.
     int acquired = !__sync_lock_test_and_set(&busy, 1);
@@ -835,8 +843,12 @@ static void crash_handler(int sig, siginfo_t* info, void* context) {
     }
 
     if (acquired) {
-      if (n_traces < MAX_TRACES) {
-        ++n_traces;
+      // Another thread may have used the last trace in the meantime
+      if (has_traces_left()) {
+        if (traces_pid != getpid()) {
+          n_traces = 0;
+          traces_pid = getpid();
+        }
         owner = pthread_self();
         end_line();
         add_string("*** winch: caught signal ");
@@ -846,10 +858,13 @@ static void crash_handler(int sig, siginfo_t* info, void* context) {
         add_string("), native stack trace:");
         end_line();
         print_trace(context);
-        if (n_traces == MAX_TRACES) {
+        if (n_traces == MAX_TRACES - 1) {
           add_string("*** winch: no more stack traces from this process");
           end_line();
         }
+        // Counted when complete:
+        // until then, other threads must wait instead of ending the process
+        ++n_traces;
       }
       __sync_lock_release(&busy);
     }
@@ -915,6 +930,8 @@ static void enable(void) {
     slot->installed = sigaction(slot->signal, &action, NULL) == 0;
   }
 
+  n_traces = 0;
+  traces_pid = getpid();
   enabled = 1;
 }
 
