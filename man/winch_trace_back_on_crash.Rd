@@ -30,11 +30,17 @@ Afterwards, the signal is passed on to the handler that was active before.
 R's own report (\verb{*** caught segfault ***}) still appears,
 and the process ends as it would have ended otherwise.
 Signals that are ignored when this function is called remain ignored.
+If the cause of a fault disappears while the trace is printed,
+the process continues, as it would under a debugger.
 
 A process prints at most three traces.
 It can survive a signal if the handler that was active before repairs the cause,
 as some language runtimes do as part of their normal operation.
 After the third trace, signals are only passed on.
+If such a runtime is loaded before this function is called,
+it can use up the three traces before a real crash.
+Calling this function again allows three more traces,
+and a forked process has its own three traces.
 
 Each line shows the address, the function, the source location,
 and the shared library with the offset, as far as they are known.
@@ -45,6 +51,9 @@ Names of C++ functions are mangled, use \code{c++filt} to decode them.
 This feature is available on Linux and macOS if \code{\link[=winch_available]{winch_available()}} is \code{TRUE},
 but not on Windows.
 It is disabled when the winch package is unloaded.
+Do not unload the package if other code has installed a signal handler
+after this function was called:
+that handler may still call the one in winch, which no longer exists.
 }
 \section{Environment variable}{
 

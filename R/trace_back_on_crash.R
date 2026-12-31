@@ -15,11 +15,17 @@
 #' R's own report (`*** caught segfault ***`) still appears,
 #' and the process ends as it would have ended otherwise.
 #' Signals that are ignored when this function is called remain ignored.
+#' If the cause of a fault disappears while the trace is printed,
+#' the process continues, as it would under a debugger.
 #'
 #' A process prints at most three traces.
 #' It can survive a signal if the handler that was active before repairs the cause,
 #' as some language runtimes do as part of their normal operation.
 #' After the third trace, signals are only passed on.
+#' If such a runtime is loaded before this function is called,
+#' it can use up the three traces before a real crash.
+#' Calling this function again allows three more traces,
+#' and a forked process has its own three traces.
 #'
 #' Each line shows the address, the function, the source location,
 #' and the shared library with the offset, as far as they are known.
@@ -30,6 +36,9 @@
 #' This feature is available on Linux and macOS if [winch_available()] is `TRUE`,
 #' but not on Windows.
 #' It is disabled when the winch package is unloaded.
+#' Do not unload the package if other code has installed a signal handler
+#' after this function was called:
+#' that handler may still call the one in winch, which no longer exists.
 #'
 #' @section Environment variable:
 #' If the environment variable `WINCH_TRACE_BACK_ON_CRASH` is set to `true` or `1`,
