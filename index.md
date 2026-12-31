@@ -16,6 +16,28 @@
 Winch provides stack traces for call chains that cross between R and C function calls.
 This is a useful tool for developers of R packages where a substantial portion of the code is C or C++.
 
+## Goals and non-goals
+
+winch aims to:
+
+- Obtain the native stack trace of the running process and return it as a plain data frame, one row per native frame.
+- Splice those native frames into R's own backtrace,
+  so that a call chain that crosses from R into C and back reads as a single trace.
+- Work on the platforms R packages are developed on: Linux, macOS, and Windows on x64.
+- Install without a system unwinder: libbacktrace is bundled, libunwind is used only where `./configure` finds it.
+- Stay a light dependency for packages that want native traces: only lifecycle and procmaps are imported.
+
+It is explicitly not trying to:
+
+- Act as a profiler.
+  This package takes one trace at the point where it is called, it does not sample the stack over time.
+- Match native and R frames exactly.
+  The correspondence is a heuristic that scans the R sources along the call chain for `.Call()` and `.External()`.
+- Report file and line information.
+  A native frame carries a function name, an instruction pointer, and the path of the shared library it came from.
+- Read the process memory map itself.
+  Mapping instruction pointers back to shared libraries is done by procmaps, and winch calls into it.
+
 ## Installation
 
 Install the released version of winch from [CRAN](https://cran.r-project.org/) with:
@@ -64,18 +86,18 @@ trace$func <- sub("^[0-9a-f]{8,}$", "<unresolved>", trace$func)
 # first few, and they are the same either way.
 head(trace, 12)
 #>                 func pathname is_libr
-#> 1   winch_trace_back winch.so   FALSE
-#> 2        R_doDotCall  libR.so    TRUE
-#> 3         do_dotcall  libR.so    TRUE
+#> 1         do_dotcall  libR.so    TRUE
+#> 2            Rf_eval  libR.so    TRUE
+#> 3             do_set  libR.so    TRUE
 #> 4            Rf_eval  libR.so    TRUE
-#> 5             do_set  libR.so    TRUE
+#> 5           do_begin  libR.so    TRUE
 #> 6            Rf_eval  libR.so    TRUE
-#> 7           do_begin  libR.so    TRUE
-#> 8            Rf_eval  libR.so    TRUE
-#> 9      R_execClosure  libR.so    TRUE
-#> 10 applyClosure_core  libR.so    TRUE
-#> 11   Rf_applyClosure  libR.so    TRUE
-#> 12           Rf_eval  libR.so    TRUE
+#> 7      R_execClosure  libR.so    TRUE
+#> 8  applyClosure_core  libR.so    TRUE
+#> 9            Rf_eval  libR.so    TRUE
+#> 10          do_begin  libR.so    TRUE
+#> 11           Rf_eval  libR.so    TRUE
+#> 12     R_execClosure  libR.so    TRUE
 ```
 
 `rlang::entrace()` checks if winch is installed, and adds a native backtrace.

@@ -28,6 +28,29 @@ Winch provides stack traces for call chains that cross between R and C function 
 This is a useful tool for developers of R packages where a substantial portion of the code is C or C++.
 
 
+## Goals and non-goals
+
+winch aims to:
+
+- Obtain the native stack trace of the running process and return it as a plain data frame, one row per native frame.
+- Splice those native frames into R's own backtrace,
+  so that a call chain that crosses from R into C and back reads as a single trace.
+- Work on the platforms R packages are developed on: Linux, macOS, and Windows on x64.
+- Install without a system unwinder: libbacktrace is bundled, libunwind is used only where `./configure` finds it.
+- Stay a light dependency for packages that want native traces: only lifecycle and procmaps are imported.
+
+It is explicitly not trying to:
+
+- Act as a profiler.
+  This package takes one trace at the point where it is called, it does not sample the stack over time.
+- Match native and R frames exactly.
+  The correspondence is a heuristic that scans the R sources along the call chain for `.Call()` and `.External()`.
+- Report file and line information.
+  A native frame carries a function name, an instruction pointer, and the path of the shared library it came from.
+- Read the process memory map itself.
+  Mapping instruction pointers back to shared libraries is done by procmaps, and winch calls into it.
+
+
 ## Installation
 
 Install the released version of winch from [CRAN](https://cran.r-project.org/) with:
@@ -47,7 +70,7 @@ pak::pak("r-prof/winch")
 
 ## Example
 
-Below is an example where an R function calls into C which calls back into R. 
+Below is an example where an R function calls into C which calls back into R.
 Note the second-to-last entry in the trace:
 
 ```{r example}
@@ -120,7 +143,7 @@ The native traces are embedded as artificial calls into the R stack trace.
 ## Limitations
 
 - The matching will not be perfect, but it may still lead to faster discovery of the cause of an error.
-- On Windows winch only works on x64, and there the traces can be obtained only for one shared library at a time. 
+- On Windows winch only works on x64, and there the traces can be obtained only for one shared library at a time.
 See `winch_init_library()` for details.
 
 ---

@@ -1,27 +1,20 @@
 Package: winch
 Title: Portable Native and Joint Stack Traces
-Version: 0.1.3.9017
-Date: 2026-09-13
-Authors@R: 
-    c(person(given = "Kirill",
-             family = "Müller",
-             role = c("aut", "cre"),
-             email = "kirill@cynkra.com",
-             comment = c(ORCID = "0000-0002-1416-3412")),
-      person(given = "R Consortium",
-             role = "fnd"),
-      person(given = "Ian Lance",
-             family = "Taylor",
-             role = "aut",
-             comment = "Bundled libbacktrace library"),
-      person(given = "Free Software Foundation",
-             role = "cph",
-             comment = "Bundled libbacktrace library"))
-Description: Obtain the native stack trace and fuse it with R's
-    stack trace for easier debugging of R packages with native code.
+Version: 0.1.3.9023
+Date: 2026-12-03
+Authors@R: c(
+    person("Kirill", "Müller", , "kirill@cynkra.com", role = c("aut", "cre"),
+           comment = c(ORCID = "0000-0002-1416-3412")),
+    person("R Consortium", role = "fnd"),
+    person("Ian Lance", "Taylor", role = "aut",
+           comment = "Bundled libbacktrace library"),
+    person("Free Software Foundation", role = "cph",
+           comment = "Bundled libbacktrace library")
+  )
+Description: Obtain the native stack trace and fuse it with R's stack
+    trace for easier debugging of R packages with native code.
 License: GPL-3
-URL: https://r-prof.github.io/winch/,
-    https://github.com/r-prof/winch
+URL: https://r-prof.github.io/winch/, https://github.com/r-prof/winch
 BugReports: https://github.com/r-prof/winch/issues
 Imports: 
     lifecycle,
@@ -37,9 +30,10 @@ Suggests:
     testthat (>= 3.0.0),
     vctrs
 VignetteBuilder: 
-    knitr
-Encoding: UTF-8
+    knitr,
+    rmarkdown
 Biarch: yes
-Roxygen: list(markdown = TRUE)
+Config/roxygen2/version: 8.1.2.9000
 Config/testthat/edition: 3
-Config/roxygen2/version: 8.1.0.9000
+Encoding: UTF-8
+Roxygen: list(markdown = TRUE)
