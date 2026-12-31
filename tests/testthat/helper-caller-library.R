@@ -32,5 +32,6 @@ build_caller_library <- function(name, dir) {
 trace_from_library <- function(path, name) {
   dll <- dyn.load(path)
   on.exit(dyn.unload(path))
-  .Call(getNativeSymbolInfo(name, dll)$address, quote(winch_trace_back()), environment())
+  address <- getNativeSymbolInfo(name, dll)$address
+  .Call(address, quote(winch_trace_back()), environment())
 }

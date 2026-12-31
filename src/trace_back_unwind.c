@@ -29,8 +29,11 @@ void* buf[10000];
 // libunwind keeps nothing between calls,
 // it reads /proc/self/maps, maps the library file into memory
 // and searches the entire symbol table for each frame.
-// The start of the function is part of the key only as a safeguard,
-// the instruction pointer alone should determine the name.
+// The start of the function must be part of the key:
+// the libunwind of the nongnu.org project looks up the name of a call frame
+// at ip - 1, but the name of a frame interrupted by a signal at ip.
+// If ip is the first instruction of a function, these are different functions,
+// and only the start tells them apart.
 #define NAME_CACHE_SIZE   1024
 #define NAME_CACHE_PROBES 8
 
@@ -102,6 +105,10 @@ static void name_cache_init(void) {
     R_PreserveObject(names);
     name_cache_names = names;
     UNPROTECT(1);
+
+    // The calls above may run a finalizer that in turn obtains a stack trace.
+    // Its keys belong to the vector that was just replaced.
+    memset(name_cache_keys, 0, sizeof(name_cache_keys));
   }
 
   if (!name_cache_is_current()) {
@@ -110,13 +117,19 @@ static void name_cache_init(void) {
 }
 
 static size_t name_cache_slot(unw_word_t ip, int probe) {
-  // Fibonacci hashing, the upper bits are the best
+  // Fibonacci hashing, uses bits 32 to 41 of the product:
+  // unlike the lowest bits, they depend on most bits of the address
   uint64_t hash = (uint64_t)ip * UINT64_C(0x9E3779B97F4A7C15);
   return ((size_t)(hash >> 32) + probe) % NAME_CACHE_SIZE;
 }
 
 // Returns NULL if the name is not known.
 static SEXP name_cache_get(unw_word_t ip, unw_word_t start_ip) {
+  // Would match unused slots
+  if (ip == 0) {
+    return NULL;
+  }
+
   for (int probe = 0; probe < NAME_CACHE_PROBES; ++probe) {
     size_t slot = name_cache_slot(ip, probe);
     if (name_cache_keys[slot].ip == ip &&
@@ -128,7 +141,8 @@ static SEXP name_cache_get(unw_word_t ip, unw_word_t start_ip) {
 }
 
 // Must not allocate R memory:
-// this may run a finalizer that in turn obtains a stack trace.
+// an allocation may run a finalizer that in turn obtains a stack trace,
+// which would use the cache while a name and its key do not match.
 static void name_cache_set(unw_word_t ip, unw_word_t start_ip, SEXP name) {
   // Overwrite the first candidate if all are in use
   size_t slot = name_cache_slot(ip, 0);

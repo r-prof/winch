@@ -23,7 +23,9 @@ test_that("pathname agrees with the reference implementation", {
 test_that("function names are correct after a library is replaced by another", {
   skip_on_cran()
   skip_if_not(winch_available())
-  # Only libunwind on Linux keeps names between calls.
+  # Runs with libunwind on Linux, which may keep names between calls,
+  # and on other systems that are not listed here, such as the BSDs.
+  # Names are never kept between calls on the systems listed here.
   # libbacktrace does not see libraries that are loaded after its first use.
   skip_on_os(c("windows", "mac", "solaris"))
   skip_if_not(default_method == 1L)
@@ -36,14 +38,31 @@ test_that("function names are correct after a library is replaced by another", {
   path_a <- build_caller_library("winch_test_a", dir)
   path_b <- build_caller_library("winch_test_b", dir)
 
-  for (i in 1:2) {
-    func_a <- trace_from_library(path_a, "winch_test_a")$func
-    expect_true("winch_test_a" %in% func_a)
-    expect_false("winch_test_b" %in% func_a)
+  # Found by path, because the name is what may be wrong.
+  caller_ip <- function(trace, path) {
+    trace$ip[basename(trace$pathname) == basename(path)]
+  }
 
-    func_b <- trace_from_library(path_b, "winch_test_b")$func
-    expect_true("winch_test_b" %in% func_b)
-    expect_false("winch_test_a" %in% func_b)
+  same_ip <- logical()
+  for (i in 1:2) {
+    trace_a <- trace_from_library(path_a, "winch_test_a")
+    expect_true("winch_test_a" %in% trace_a$func)
+    expect_false("winch_test_b" %in% trace_a$func)
+
+    trace_b <- trace_from_library(path_b, "winch_test_b")
+    expect_true("winch_test_b" %in% trace_b$func)
+    expect_false("winch_test_a" %in% trace_b$func)
+
+    ip_a <- caller_ip(trace_a, path_a)
+    ip_b <- caller_ip(trace_b, path_b)
+    expect_length(ip_a, 1)
+    expect_length(ip_b, 1)
+    same_ip[[i]] <- identical(ip_a, ip_b)
+  }
+
+  # An outdated name can only be found for an address that is used again.
+  if (!any(same_ip)) {
+    skip("The two libraries were not loaded at the same address")
   }
 })
 
