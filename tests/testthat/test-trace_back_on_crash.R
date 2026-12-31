@@ -57,6 +57,16 @@ test_that("a signal that R does not handle prints a native stack trace", {
   expect_match(out$stderr, "^ *#[0-9]+ 0x[0-9a-f]+", all = FALSE)
 })
 
+test_that("a signal that is sent by a process is not mistaken for a fault", {
+  skip_if_no_trace_back_on_crash()
+
+  # Unlike SIGSEGV, R does not handle it, and unlike SIGABRT, a fault can raise it
+  out <- run_crash(c("winch_trace_back_on_crash()", raise_signal(8)))
+
+  expect_crash_status(out, 8)
+  expect_match(out$stderr, "winch: caught signal 8 (SIGFPE)", fixed = TRUE, all = FALSE)
+})
+
 test_that("a crash prints nothing extra by default or after disabling", {
   skip_if_no_trace_back_on_crash()
 
@@ -92,6 +102,8 @@ test_that("a crash prints nothing extra after unloading", {
     out <- run_crash(c("winch_trace_back_on_crash()", unload, raise_signal_without_winch(11)))
     expect_r_report_only(out)
     expect_equal(out$status, default$status)
+    # R turns an error in .onUnload() into a warning
+    expect_no_match(out$stderr, "onUnload failed", fixed = TRUE)
   }
 })
 
