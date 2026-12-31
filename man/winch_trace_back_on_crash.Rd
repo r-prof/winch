@@ -25,7 +25,7 @@ Nothing changes unless this function is called or the environment variable is se
 }
 \details{
 The trace is printed for the signals \code{SIGSEGV}, \code{SIGBUS}, \code{SIGILL}, \code{SIGFPE},
-and \code{SIGABRT}.
+and \code{SIGABRT}, and on macOS with Apple silicon also for \code{SIGTRAP}.
 Afterwards, the signal is passed on to the handler that was active before.
 R's own report (\verb{*** caught segfault ***}) still appears,
 and the process ends as it would have ended otherwise.

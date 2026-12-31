@@ -66,6 +66,19 @@ static void add_string(const char* x) {
   }
 }
 
+// Mangled names can be longer than the line, the location comes after them
+#define MAX_NAME 512
+
+static void add_name(const char* x) {
+  size_t i = 0;
+  for (; i < MAX_NAME && x[i] != '\0' && line_length < sizeof(line) - 1; ++i) {
+    line[line_length++] = x[i];
+  }
+  if (i == MAX_NAME && x[i] != '\0') {
+    add_string("...");
+  }
+}
+
 static void add_number(uintptr_t x, unsigned base, int width) {
   char digits[2 * sizeof(x) + 5];
   char* p = digits + sizeof(digits);
@@ -146,6 +159,12 @@ static void find_module(module_t* module) {
 }
 
 #endif
+
+static int is_in_module(uintptr_t pc) {
+  module_t module = { pc, NULL, 0, NULL };
+  find_module(&module);
+  return module.path != NULL;
+}
 
 // libbacktrace ----------------------------------------------------------------
 
@@ -233,11 +252,36 @@ static int add_frame(uintptr_t pc) {
   return 1;
 }
 
+static void insert_frame(int pos, uintptr_t pc) {
+  if (n_frames == MAX_FRAMES) {
+    truncated = 1;
+    --n_frames;
+  }
+  memmove(
+    frames + pos + 1,
+    frames + pos,
+    (size_t)(n_frames - pos) * sizeof(*frames)
+  );
+  frames[pos] = pc;
+  ++n_frames;
+}
+
 // All methods store the address of the interrupted instruction as is,
 // but one less than the return address for the callers:
 // the call may be the last instruction of a function or a line.
 
 #if defined(__APPLE__)
+
+#if defined(__aarch64__)
+
+static int is_in_same_function(uintptr_t pc1, uintptr_t pc2) {
+  Dl_info info1, info2;
+  return dladdr((const void*)pc1, &info1) != 0 &&
+         dladdr((const void*)pc2, &info2) != 0 && info1.dli_saddr != NULL &&
+         info1.dli_saddr == info2.dli_saddr;
+}
+
+#endif
 
 // Follows the frame pointers, which the platform's ABI prescribes.
 // The system's libunwind can call malloc() when it caches unwind information.
@@ -259,12 +303,45 @@ static void collect_frames(void* context) {
   uintptr_t end = (uintptr_t)pthread_get_stackaddr_np(pthread_self());
 
   add_frame(pc);
+
+  // Without a frame record for the interrupted function,
+  // the records start with the caller, and give only the caller's caller.
+  // The return address to the caller must come from elsewhere.
+  uintptr_t caller = 0;
+#if defined(__x86_64__)
+  // It is on top of the stack after a call through a bad function pointer.
+  // A function without a frame can have moved the stack pointer,
+  // and cannot be told from one with a frame: its caller remains missing.
+  if (!is_in_module(pc) && sp < end && end - sp >= sizeof(uintptr_t) &&
+      sp % sizeof(uintptr_t) == 0) {
+    caller = *(const uintptr_t*)sp;
+  }
+#else
+  // It is in the link register until the interrupted function calls another.
+  // From then on, the register points into the interrupted function itself.
+  caller = uc->uc_mcontext->__ss.__lr;
+  if (is_in_same_function(pc, caller - 1)) {
+    caller = 0;
+  }
+#endif
+  if (caller != 0 && is_in_module(caller - 1)) {
+    add_frame(caller - 1);
+  } else {
+    caller = 0;
+  }
+
   // Each frame record consists of the caller's frame pointer
   // and the return address, and lies above the previous one.
   while (fp >= sp && fp < end && end - fp >= 2 * sizeof(uintptr_t) &&
          fp % sizeof(uintptr_t) == 0) {
     const uintptr_t* record = (const uintptr_t*)fp;
-    if (record[1] == 0 || !add_frame(record[1] - 1)) {
+    if (record[1] == 0) {
+      break;
+    }
+    // The interrupted function has a frame record, but no call yet
+    int is_known = record[1] == caller;
+    caller = 0;
+    if (!is_known && !add_frame(record[1] - 1)) {
       break;
     }
     sp = fp + 1;
@@ -272,11 +349,15 @@ static void collect_frames(void* context) {
   }
 }
 
+// Always the first frame already
+static void add_interrupted_frame(void* context) {}
+
 #else
 
 // The trace starts in the handler, only what follows this address is relevant.
-// It can occur again further up in case of a recursion, only the first one
-// counts. If it is not known, the frames of the handler are part of the trace.
+// It can occur again further up in case of a recursion,
+// only the first one counts.
+// If it is not known, the frames of the handler are part of the trace.
 #define UNKNOWN_PC UINTPTR_MAX
 
 static uintptr_t interrupted_pc(void* context) {
@@ -293,16 +374,35 @@ static uintptr_t interrupted_pc(void* context) {
 #endif
 }
 
+// Only valid if the interrupted address is not in a function,
+// because of a call through a bad function pointer.
+// No instruction was executed after the call,
+// the return address is still where the call has put it.
+static uintptr_t interrupted_return_address(void* context) {
+#if defined(__linux__) && defined(__x86_64__)
+  uintptr_t sp = (uintptr_t)((ucontext_t*)context)->uc_mcontext.gregs[REG_RSP];
+  return *(const uintptr_t*)sp;
+#elif defined(__linux__) && defined(__aarch64__)
+  return (uintptr_t)((ucontext_t*)context)->uc_mcontext.regs[30];
+#else
+  return 0;
+#endif
+}
+
+// Where the relevant part starts, UNKNOWN_PC once this address is reached
+static volatile uintptr_t start_pc = UNKNOWN_PC;
+
 #if defined(HAVE_LIBUNWIND)
 
 static void collect_frames(void* context) {
+  start_pc = interrupted_pc(context);
+
   unw_context_t uc;
   unw_cursor_t cursor;
   if (unw_getcontext(&uc) != 0 || unw_init_local(&cursor, &uc) != 0) {
     return;
   }
 
-  uintptr_t start = interrupted_pc(context);
   int exact = 1;
   do {
     unw_word_t ip;
@@ -310,8 +410,8 @@ static void collect_frames(void* context) {
       break;
     }
 
-    if ((uintptr_t)ip == start) {
-      start = UNKNOWN_PC;
+    if ((uintptr_t)ip == start_pc) {
+      start_pc = UNKNOWN_PC;
       n_frames = 0;
       exact = 1;
     }
@@ -327,23 +427,41 @@ static void collect_frames(void* context) {
 
 static int cb_add_frame(void* data, uintptr_t pc) {
   // Already adjusted, except in the interrupted frame
-  uintptr_t* start = (uintptr_t*)data;
-  if (pc == *start) {
-    *start = UNKNOWN_PC;
+  if (pc == start_pc) {
+    start_pc = UNKNOWN_PC;
     n_frames = 0;
   }
   return !add_frame(pc);
 }
 
 static void collect_frames(void* context) {
-  uintptr_t start = interrupted_pc(context);
+  start_pc = interrupted_pc(context);
+
   struct backtrace_state* unwinder = get_state();
   if (unwinder != NULL) {
-    backtrace_simple(unwinder, 0, cb_add_frame, cb_ignore_error, &start);
+    backtrace_simple(unwinder, 0, cb_add_frame, cb_ignore_error, NULL);
   }
 }
 
 #endif
+
+// The unwinder of the compiler stops in the handler, or crashes,
+// if the interrupted address is not in a function.
+// Shows at least where this happened, before the frames of the handler.
+static void add_interrupted_frame(void* context) {
+  if (start_pc == UNKNOWN_PC) {
+    return;
+  }
+
+  uintptr_t pc = start_pc;
+  insert_frame(0, pc);
+  if (!is_in_module(pc)) {
+    uintptr_t caller = interrupted_return_address(context) - 1;
+    if (is_in_module(caller)) {
+      insert_frame(1, caller);
+    }
+  }
+}
 
 #endif
 
@@ -363,7 +481,7 @@ static void print_frame(
   add_number(module->pc, 16, 2 * sizeof(module->pc));
   if (function != NULL) {
     add_string(" in ");
-    add_string(function);
+    add_name(function);
   }
   if (filename != NULL) {
     add_string(" at ");
@@ -476,6 +594,11 @@ static slot_t slots[] = {
   { .signal = SIGILL, .name = "SIGILL" },
   { .signal = SIGFPE, .name = "SIGFPE" },
   { .signal = SIGABRT, .name = "SIGABRT" },
+#if defined(__APPLE__) && defined(__aarch64__)
+  // Raised by __builtin_trap(), which raises SIGILL elsewhere.
+  // Not handled on other platforms, where mostly debuggers use it.
+  { .signal = SIGTRAP, .name = "SIGTRAP" },
+#endif
 };
 
 #define N_SLOTS (sizeof(slots) / sizeof(*slots))
@@ -522,7 +645,7 @@ static void print_trace(void* context) {
   // and we carry on with the next, less ambitious stage.
   if (sigsetjmp(recover, 1) != 0) {
 #ifdef CRASH_LIBBACKTRACE
-    if (stage == 2) {
+    if (stage == 3) {
       // Interrupted while in use, perhaps in an inconsistent state
       state = NULL;
     }
@@ -546,10 +669,14 @@ static void print_trace(void* context) {
   }
   if (stage == 1) {
     stage = 2;
-    print_frames(1);
+    add_interrupted_frame(context);
   }
   if (stage == 2) {
     stage = 3;
+    print_frames(1);
+  }
+  if (stage == 3) {
+    stage = 4;
     // Does nothing if the previous stage has completed
     print_frames(0);
   }
@@ -694,9 +821,7 @@ static void warm_up(void) {
   truncated = 0;
   next_frame = 0;
   collect_frames(NULL);
-  if (n_frames == 0) {
-    add_frame((uintptr_t)&warm_up);
-  }
+  insert_frame(0, (uintptr_t)&warm_up);
   print_frames(1);
 }
 

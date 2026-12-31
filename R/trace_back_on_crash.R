@@ -10,7 +10,7 @@
 #'
 #' @details
 #' The trace is printed for the signals `SIGSEGV`, `SIGBUS`, `SIGILL`, `SIGFPE`,
-#' and `SIGABRT`.
+#' and `SIGABRT`, and on macOS with Apple silicon also for `SIGTRAP`.
 #' Afterwards, the signal is passed on to the handler that was active before.
 #' R's own report (`*** caught segfault ***`) still appears,
 #' and the process ends as it would have ended otherwise.
