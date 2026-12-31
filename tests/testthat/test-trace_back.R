@@ -20,6 +20,33 @@ test_that("pathname agrees with the reference implementation", {
   expect_true(any(out$is_libr))
 })
 
+test_that("function names are correct after a library is replaced by another", {
+  skip_on_cran()
+  skip_if_not(winch_available())
+  # Only libunwind on Linux keeps names between calls.
+  # libbacktrace does not see libraries that are loaded after its first use.
+  skip_on_os(c("windows", "mac", "solaris"))
+  skip_if_not(default_method == 1L)
+
+  dir <- tempfile("winch")
+  dir.create(dir)
+  on.exit(unlink(dir, recursive = TRUE))
+
+  # The second library is usually loaded at the address of the first.
+  path_a <- build_caller_library("winch_test_a", dir)
+  path_b <- build_caller_library("winch_test_b", dir)
+
+  for (i in 1:2) {
+    func_a <- trace_from_library(path_a, "winch_test_a")$func
+    expect_true("winch_test_a" %in% func_a)
+    expect_false("winch_test_b" %in% func_a)
+
+    func_b <- trace_from_library(path_b, "winch_test_b")$func
+    expect_true("winch_test_b" %in% func_b)
+    expect_false("winch_test_a" %in% func_b)
+  }
+})
+
 test_that("match_address() treats intervals as half-open", {
   from <- c("0000000000001000", "0000000000003000")
   to <- c("0000000000002000", "0000000000004000")

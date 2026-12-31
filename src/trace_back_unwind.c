@@ -1,3 +1,8 @@
+#if defined(__linux__) && !defined(_GNU_SOURCE)
+// For dl_iterate_phdr()
+#define _GNU_SOURCE
+#endif
+
 #define R_NO_REMAP
 #include <R.h>
 #include <Rinternals.h>
@@ -9,6 +14,14 @@
 
 #define UNW_LOCAL_ONLY
 #include <libunwind.h>
+
+// UNW_VERSION is defined by the libunwind of the nongnu.org project,
+// but not by the one of the LLVM project.
+#if defined(__linux__) && defined(UNW_VERSION)
+#define KEEP_NAME_CACHE
+#include <link.h>
+#include <stddef.h>
+#endif
 
 void* buf[10000];
 
@@ -30,6 +43,59 @@ static name_cache_key_t name_cache_keys[NAME_CACHE_SIZE];
 // Character vector, element i is the name for name_cache_keys[i]
 static SEXP name_cache_names = NULL;
 
+#ifdef KEEP_NAME_CACHE
+
+typedef struct {
+  int valid;
+  // Number of libraries loaded and unloaded since the start of the process
+  unsigned long long adds;
+  unsigned long long subs;
+} library_state_t;
+
+static int cb_get_library_state(
+  struct dl_phdr_info* info,
+  size_t size,
+  void* data
+) {
+  library_state_t* state = (library_state_t*)data;
+
+  // The counters are missing in old versions of the C library
+  if (size >=
+      offsetof(struct dl_phdr_info, dlpi_subs) + sizeof(info->dlpi_subs)) {
+    state->adds = info->dlpi_adds;
+    state->subs = info->dlpi_subs;
+    state->valid = 1;
+  }
+
+  // The counters are the same for all libraries, stop after the first
+  return 1;
+}
+
+// Libraries stay where they are until they are unloaded.
+// If none was loaded or unloaded since the last call,
+// each instruction pointer still belongs to the same function.
+static int name_cache_is_current(void) {
+  static library_state_t last = { 0 };
+
+  library_state_t state = { 0 };
+  dl_iterate_phdr(cb_get_library_state, &state);
+
+  int current = state.valid && last.valid && state.adds == last.adds &&
+                state.subs == last.subs;
+  last = state;
+  return current;
+}
+
+#else  // #ifdef KEEP_NAME_CACHE
+
+// Names are only reused within one stack trace:
+// a library can't be unloaded while its functions are on the stack.
+static int name_cache_is_current(void) {
+  return 0;
+}
+
+#endif  // #ifdef KEEP_NAME_CACHE
+
 static void name_cache_init(void) {
   if (name_cache_names == NULL) {
     SEXP names = PROTECT(Rf_allocVector(STRSXP, NAME_CACHE_SIZE));
@@ -38,9 +104,9 @@ static void name_cache_init(void) {
     UNPROTECT(1);
   }
 
-  // Names are only reused within one stack trace:
-  // a library can't be unloaded while its functions are on the stack.
-  memset(name_cache_keys, 0, sizeof(name_cache_keys));
+  if (!name_cache_is_current()) {
+    memset(name_cache_keys, 0, sizeof(name_cache_keys));
+  }
 }
 
 static size_t name_cache_slot(unw_word_t ip, int probe) {
@@ -166,7 +232,13 @@ SEXP winch_trace_back_unwind(void) {
 
       name = Rf_mkCharCE(buf, CE_UTF8);
       SET_STRING_ELT(out_name, i, name);
-      if (has_name) {
+#ifdef KEEP_NAME_CACHE
+      // Code generated at run time can be replaced without notice
+      const int is_generated = (pi.format == UNW_INFO_FORMAT_DYNAMIC);
+#else
+      const int is_generated = 0;
+#endif
+      if (has_name && !is_generated) {
         name_cache_set(ip, pi.start_ip, name);
       }
     }
