@@ -75,6 +75,11 @@ static void add_name(const char* x) {
     line[line_length++] = x[i];
   }
   if (i == MAX_NAME && x[i] != '\0') {
+    // Don't cut a multibyte character in UTF-8 in half
+    while (i > 0 && ((unsigned char)x[i] & 0xc0) == 0x80) {
+      --i;
+      --line_length;
+    }
     add_string("...");
   }
 }
@@ -118,6 +123,8 @@ typedef struct {
   uintptr_t offset;
   // Only on macOS
   const char* symbol;
+  // Can the memory at this address contain code?
+  int executable;
 } module_t;
 
 #ifdef __APPLE__
@@ -128,6 +135,8 @@ static void find_module(module_t* module) {
     module->path = info.dli_fname;
     module->offset = module->pc - (uintptr_t)info.dli_fbase;
     module->symbol = info.dli_sname;
+    // Not known, only a call to a valid address in a data segment is affected
+    module->executable = 1;
   }
 }
 
@@ -148,6 +157,7 @@ static int cb_find_module(struct dl_phdr_info* info, size_t size, void* data) {
       int has_name = info->dlpi_name != NULL && info->dlpi_name[0] != '\0';
       module->path = has_name ? info->dlpi_name : program_path;
       module->offset = module->pc - info->dlpi_addr;
+      module->executable = (info->dlpi_phdr[i].p_flags & PF_X) != 0;
       return 1;
     }
   }
@@ -160,10 +170,11 @@ static void find_module(module_t* module) {
 
 #endif
 
-static int is_in_module(uintptr_t pc) {
-  module_t module = { pc, NULL, 0, NULL };
+// Is the address in the executable code of a loaded library?
+static int is_in_code(uintptr_t pc) {
+  module_t module = { pc, NULL, 0, NULL, 0 };
   find_module(&module);
-  return module.path != NULL;
+  return module.executable;
 }
 
 // libbacktrace ----------------------------------------------------------------
@@ -308,27 +319,17 @@ static void collect_frames(void* context) {
   // the records start with the caller, and give only the caller's caller.
   // The return address to the caller must come from elsewhere.
   uintptr_t caller = 0;
-#if defined(__x86_64__)
-  // It is on top of the stack after a call through a bad function pointer.
-  // A function without a frame can have moved the stack pointer,
-  // and cannot be told from one with a frame: its caller remains missing.
-  if (!is_in_module(pc) && sp < end && end - sp >= sizeof(uintptr_t) &&
-      sp % sizeof(uintptr_t) == 0) {
-    caller = *(const uintptr_t*)sp;
-  }
-#else
+#if defined(__aarch64__)
   // It is in the link register until the interrupted function calls another.
   // From then on, the register points into the interrupted function itself.
   caller = uc->uc_mcontext->__ss.__lr;
-  if (is_in_same_function(pc, caller - 1)) {
-    caller = 0;
-  }
-#endif
-  if (caller != 0 && is_in_module(caller - 1)) {
+  if (caller != 0 && !is_in_same_function(pc, caller - 1) &&
+      is_in_code(caller - 1)) {
     add_frame(caller - 1);
   } else {
     caller = 0;
   }
+#endif
 
   // Each frame record consists of the caller's frame pointer
   // and the return address, and lies above the previous one.
@@ -349,8 +350,32 @@ static void collect_frames(void* context) {
   }
 }
 
-// Always the first frame already
-static void add_interrupted_frame(void* context) {}
+// The interrupted address is always the first frame already.
+// On x86-64, the caller may still be missing, see collect_frames().
+// This reads from the stack and can fail, the other frames are safe by now.
+static void add_interrupted_frame(void* context) {
+#if defined(__x86_64__)
+  if (context == NULL || n_frames == 0) {
+    return;
+  }
+
+  // The return address is on top of the stack
+  // after a call through a bad function pointer.
+  // A function without a frame can have moved the stack pointer,
+  // and cannot be told from one with a frame: its caller remains missing.
+  const ucontext_t* uc = (const ucontext_t*)context;
+  uintptr_t pc = uc->uc_mcontext->__ss.__rip;
+  uintptr_t sp = uc->uc_mcontext->__ss.__rsp;
+  uintptr_t end = (uintptr_t)pthread_get_stackaddr_np(pthread_self());
+  if (!is_in_code(pc) && sp < end && end - sp >= sizeof(uintptr_t) &&
+      sp % sizeof(uintptr_t) == 0) {
+    uintptr_t caller = *(const uintptr_t*)sp;
+    if (caller != 0 && is_in_code(caller - 1)) {
+      insert_frame(1, caller - 1);
+    }
+  }
+#endif
+}
 
 #else
 
@@ -448,16 +473,23 @@ static void collect_frames(void* context) {
 // The unwinder of the compiler stops in the handler, or crashes,
 // if the interrupted address is not in a function.
 // Shows at least where this happened, before the frames of the handler.
+// If the address is in memory that is mapped but not executable,
+// the unwinder can also stop right there, only the caller is missing then.
 static void add_interrupted_frame(void* context) {
-  if (start_pc == UNKNOWN_PC) {
+  uintptr_t pc = interrupted_pc(context);
+  if (pc == UNKNOWN_PC) {
     return;
   }
 
-  uintptr_t pc = start_pc;
-  insert_frame(0, pc);
-  if (!is_in_module(pc)) {
+  if (start_pc != UNKNOWN_PC) {
+    insert_frame(0, pc);
+  } else if (n_frames != 1 || frames[0] != pc) {
+    return;
+  }
+
+  if (!is_in_code(pc)) {
     uintptr_t caller = interrupted_return_address(context) - 1;
-    if (is_in_module(caller)) {
+    if (is_in_code(caller)) {
       insert_frame(1, caller);
     }
   }
@@ -548,7 +580,7 @@ static void print_frames(int with_symbols) {
 #endif
 
   for (; next_frame < n_frames; ++next_frame) {
-    module_t module = { frames[next_frame], NULL, 0, NULL };
+    module_t module = { frames[next_frame], NULL, 0, NULL, 0 };
     find_module(&module);
 
 #ifdef CRASH_LIBBACKTRACE
