@@ -9,6 +9,12 @@ winch_add_trace_back(trace = rlang::trace_back(bottom = parent.frame()))
 \arguments{
 \item{trace}{An rlang traceback as returned by \code{\link[rlang:trace_back]{rlang::trace_back()}}.}
 }
+\value{
+The \code{trace}, with native stack frames added and class \code{"winch_trace"} prepended.
+If there is nothing to add, or native stack traces are not available (see \code{\link[=winch_available]{winch_available()}}),
+\code{trace} is returned unchanged,
+with a warning if R's shared library is not found in the native stack trace.
+}
 \description{
 \ifelse{html}{\href{https://lifecycle.r-lib.org/articles/stages.html#deprecated}{\figure{lifecycle-deprecated.svg}{options: alt='[Deprecated]'}}}{\strong{[Deprecated]}}
 
