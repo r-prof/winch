@@ -614,7 +614,7 @@ static volatile sig_atomic_t enabled = 0;
 // Only changed by the thread that has set `busy`
 static volatile int n_traces = 0;
 
-// Set by the one thread that prints a trace
+// Set by the one thread that prints a trace, or uses `recover` otherwise
 static volatile int busy = 0;
 static pthread_t owner;
 // Set while `recover` is valid
@@ -632,6 +632,18 @@ void winch_crash_recover(void) {
   if (is_recovering_thread()) {
     siglongjmp(recover, 1);
   }
+}
+
+// A signal that is raised by a fault kills the process if it is blocked,
+// it must be unblocked while `recover` is in use.
+// The original mask must be restored, siglongjmp() also does this.
+static void unblock_fatal_signals(sigset_t* old_mask) {
+  sigset_t fatal;
+  sigemptyset(&fatal);
+  for (size_t i = 0; i < N_SLOTS; ++i) {
+    sigaddset(&fatal, slots[i].signal);
+  }
+  pthread_sigmask(SIG_UNBLOCK, &fatal, old_mask);
 }
 
 static void print_trace(void* context) {
@@ -653,14 +665,8 @@ static void print_trace(void* context) {
   }
   can_recover = 1;
 
-  // A signal that is raised by a fault kills the process if it is blocked.
-  // The original mask is restored below, and by siglongjmp().
-  sigset_t fatal, mask;
-  sigemptyset(&fatal);
-  for (size_t i = 0; i < N_SLOTS; ++i) {
-    sigaddset(&fatal, slots[i].signal);
-  }
-  pthread_sigmask(SIG_UNBLOCK, &fatal, &mask);
+  sigset_t mask;
+  unblock_fatal_signals(&mask);
 
   line_length = 0;
   if (stage == 0) {
@@ -689,9 +695,23 @@ static const struct sigaction default_action = { .sa_handler = SIG_DFL };
 
 // Was the signal raised by the interrupted instruction,
 // and will it be raised again when the handler returns?
-// Only on Linux, other platforms can set a positive code for sent signals.
-static int is_repeatable(int sig, const siginfo_t* info) {
-#ifdef __linux__
+// Only on platforms where the kernel sets a positive code for faults only,
+// and where the program continues with the instruction that has failed:
+// on others, such as s390x, it can continue with the next one.
+#if defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__))
+
+static int is_fault(int sig, const siginfo_t* info, void* context) {
+  // A process can also queue a signal with any code for itself.
+  // SI_KERNEL is also used if the kernel sends a signal for other reasons.
+  if (info->si_signo != sig || info->si_code <= 0 ||
+      info->si_code == SI_KERNEL) {
+    return 0;
+  }
+  // Here, the kernel reports the address of the instruction
+  if ((sig == SIGFPE || sig == SIGILL) &&
+      (uintptr_t)info->si_addr != interrupted_pc(context)) {
+    return 0;
+  }
   // Reports corrupted memory that the process has not accessed yet
 #ifdef BUS_MCEERR_AO
   if (sig == SIGBUS && info->si_code == BUS_MCEERR_AO) {
@@ -704,10 +724,47 @@ static int is_repeatable(int sig, const siginfo_t* info) {
     return 0;
   }
 #endif
-  return info->si_code > 0;
+  return 1;
+}
+
+// A handler that was installed after ours may call it without `info`,
+// or with an invalid one if it doesn't know about the argument.
+static int is_repeatable(int sig, const siginfo_t* info, void* context) {
+  if (info == NULL || sig == SIGABRT) {
+    return 0;
+  }
+  // No need to wait, it is always safe to raise the signal
+  if (__sync_lock_test_and_set(&busy, 1)) {
+    return 0;
+  }
+
+  volatile int out = 0;
+  owner = pthread_self();
+  if (sigsetjmp(recover, 1) == 0) {
+    can_recover = 1;
+    sigset_t mask;
+    unblock_fatal_signals(&mask);
+    out = is_fault(sig, info, context);
+    pthread_sigmask(SIG_SETMASK, &mask, NULL);
+  }
+  can_recover = 0;
+  __sync_lock_release(&busy);
+  return out;
+}
+
 #else
+
+static int is_repeatable(int sig, const siginfo_t* info, void* context) {
   return 0;
+}
+
 #endif
+
+static void crash_handler(int sig, siginfo_t* info, void* context);
+
+static int is_crash_handler(const struct sigaction* action) {
+  return (action->sa_flags & SA_SIGINFO) &&
+         action->sa_sigaction == crash_handler;
 }
 
 static void call_previous(
@@ -719,11 +776,13 @@ static void call_previous(
   const struct sigaction* previous = &slot->previous;
 
   if (previous->sa_handler == SIG_DFL) {
+    // Must come first, it relies on our handler if it fails
+    int repeatable = is_repeatable(sig, info, context);
     sigaction(sig, previous, NULL);
     // If the instruction fails again, the core dump shows the original cause.
     // Otherwise, the signal is blocked at this point,
     // and delivered when our handler returns.
-    if (!is_repeatable(sig, info)) {
+    if (!repeatable) {
       raise(sig);
     }
     return;
@@ -732,8 +791,13 @@ static void call_previous(
   // Mimic the environment that the kernel would have provided
   if (previous->sa_flags & SA_RESETHAND) {
     // Without this, a handler that relies on it and returns
-    // would be called again and again
-    sigaction(sig, &default_action, NULL);
+    // would be called again and again.
+    // If a handler that was installed after ours has called us, it stays:
+    // the kernel would have reset only the handler that it calls.
+    struct sigaction current;
+    if (sigaction(sig, NULL, &current) == 0 && is_crash_handler(&current)) {
+      sigaction(sig, &default_action, NULL);
+    }
   }
   pthread_sigmask(SIG_BLOCK, &previous->sa_mask, NULL);
   if (previous->sa_flags & SA_NODEFER) {
@@ -796,11 +860,6 @@ static void crash_handler(int sig, siginfo_t* info, void* context) {
 }
 
 // Interface -------------------------------------------------------------------
-
-static int is_crash_handler(const struct sigaction* action) {
-  return (action->sa_flags & SA_SIGINFO) &&
-         action->sa_sigaction == crash_handler;
-}
 
 // Binds the symbols and runs the first call to dl_iterate_phdr(),
 // which are not safe in a signal handler.
