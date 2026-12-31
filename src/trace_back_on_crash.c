@@ -35,6 +35,7 @@
 #include <pthread.h>
 #include <setjmp.h>
 #include <signal.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <string.h>
 #include <unistd.h>
@@ -93,6 +94,125 @@ static void end_line(void) {
   }
   line_length = 0;
 }
+
+// Shared libraries ------------------------------------------------------------
+
+// The offset is what `addr2line -e <path>` expects,
+// on macOS it is the argument to `atos -o <path> -offset`.
+typedef struct {
+  uintptr_t pc;
+  const char* path;
+  uintptr_t offset;
+  // Only on macOS
+  const char* symbol;
+} module_t;
+
+#ifdef __APPLE__
+
+static void find_module(module_t* module) {
+  Dl_info info;
+  if (dladdr((const void*)module->pc, &info) != 0) {
+    module->path = info.dli_fname;
+    module->offset = module->pc - (uintptr_t)info.dli_fbase;
+    module->symbol = info.dli_sname;
+  }
+}
+
+#else
+
+// The path of the main program, the dynamic linker reports an empty string
+static char program_path[1024];
+
+static int cb_find_module(struct dl_phdr_info* info, size_t size, void* data) {
+  module_t* module = (module_t*)data;
+  for (int i = 0; i < info->dlpi_phnum; ++i) {
+    if (info->dlpi_phdr[i].p_type != PT_LOAD) {
+      continue;
+    }
+    uintptr_t start = info->dlpi_addr + info->dlpi_phdr[i].p_vaddr;
+    if (module->pc >= start &&
+        module->pc - start < info->dlpi_phdr[i].p_memsz) {
+      int has_name = info->dlpi_name != NULL && info->dlpi_name[0] != '\0';
+      module->path = has_name ? info->dlpi_name : program_path;
+      module->offset = module->pc - info->dlpi_addr;
+      return 1;
+    }
+  }
+  return 0;
+}
+
+static void find_module(module_t* module) {
+  dl_iterate_phdr(cb_find_module, module);
+}
+
+#endif
+
+// libbacktrace ----------------------------------------------------------------
+
+#ifdef CRASH_LIBBACKTRACE
+
+static void cb_ignore_error(void* data, const char* msg, int errnum) {}
+
+// How many libraries have been loaded and unloaded so far?
+typedef struct {
+  int known;
+  unsigned long long adds;
+  unsigned long long subs;
+} loads_t;
+
+#if defined(__linux__) || defined(__FreeBSD__)
+
+static int cb_count_loads(struct dl_phdr_info* info, size_t size, void* data) {
+  loads_t* loads = (loads_t*)data;
+  // Old C libraries pass a smaller structure without these fields
+  if (size >=
+      offsetof(struct dl_phdr_info, dlpi_subs) + sizeof(info->dlpi_subs)) {
+    loads->known = 1;
+    loads->adds = info->dlpi_adds;
+    loads->subs = info->dlpi_subs;
+  }
+  // The same for all libraries
+  return 1;
+}
+
+static void count_loads(loads_t* loads) {
+  dl_iterate_phdr(cb_count_loads, loads);
+}
+
+#else
+
+// Not all C libraries have the fields, a new state is created for each use
+static void count_loads(loads_t* loads) {}
+
+#endif
+
+static struct backtrace_state* state = NULL;
+static loads_t state_loads;
+
+// A state takes many megabytes and cannot be freed, so it is reused.
+// The first one is created during the warm-up.
+// It sees only the libraries that are loaded at the time of its first use.
+// If this has changed, the handler must create a new state:
+// otherwise, frames in new libraries would have no source location,
+// and those at a reused address would show the wrong one.
+// MAX_TRACES limits how often this happens.
+static struct backtrace_state* get_state(void) {
+  loads_t loads = { 0, 0, 0 };
+  count_loads(&loads);
+  if (state == NULL || !loads.known || loads.adds != state_loads.adds ||
+      loads.subs != state_loads.subs) {
+    state = backtrace_create_state(
+      NULL,
+      BACKTRACE_SUPPORTS_THREADS,
+      cb_ignore_error,
+      NULL
+    );
+    state_loads = loads;
+  }
+  return state;
+}
+
+#endif
 
 // Frames ----------------------------------------------------------------------
 
@@ -205,8 +325,6 @@ static void collect_frames(void* context) {
 
 #else
 
-static void cb_ignore_error(void* data, const char* msg, int errnum);
-
 static int cb_add_frame(void* data, uintptr_t pc) {
   // Already adjusted, except in the interrupted frame
   uintptr_t* start = (uintptr_t*)data;
@@ -219,70 +337,13 @@ static int cb_add_frame(void* data, uintptr_t pc) {
 
 static void collect_frames(void* context) {
   uintptr_t start = interrupted_pc(context);
-  struct backtrace_state* state = backtrace_create_state(
-    NULL,
-    BACKTRACE_SUPPORTS_THREADS,
-    cb_ignore_error,
-    NULL
-  );
-  if (state != NULL) {
-    backtrace_simple(state, 0, cb_add_frame, cb_ignore_error, &start);
+  struct backtrace_state* unwinder = get_state();
+  if (unwinder != NULL) {
+    backtrace_simple(unwinder, 0, cb_add_frame, cb_ignore_error, &start);
   }
 }
 
 #endif
-
-#endif
-
-// Shared libraries ------------------------------------------------------------
-
-// The offset is what `addr2line -e <path>` expects,
-// on macOS it is the argument to `atos -o <path> -offset`.
-typedef struct {
-  uintptr_t pc;
-  const char* path;
-  uintptr_t offset;
-  // Only on macOS
-  const char* symbol;
-} module_t;
-
-#ifdef __APPLE__
-
-static void find_module(module_t* module) {
-  Dl_info info;
-  if (dladdr((const void*)module->pc, &info) != 0) {
-    module->path = info.dli_fname;
-    module->offset = module->pc - (uintptr_t)info.dli_fbase;
-    module->symbol = info.dli_sname;
-  }
-}
-
-#else
-
-// The path of the main program, the dynamic linker reports an empty string
-static char program_path[1024];
-
-static int cb_find_module(struct dl_phdr_info* info, size_t size, void* data) {
-  module_t* module = (module_t*)data;
-  for (int i = 0; i < info->dlpi_phnum; ++i) {
-    if (info->dlpi_phdr[i].p_type != PT_LOAD) {
-      continue;
-    }
-    uintptr_t start = info->dlpi_addr + info->dlpi_phdr[i].p_vaddr;
-    if (module->pc >= start &&
-        module->pc - start < info->dlpi_phdr[i].p_memsz) {
-      int has_name = info->dlpi_name != NULL && info->dlpi_name[0] != '\0';
-      module->path = has_name ? info->dlpi_name : program_path;
-      module->offset = module->pc - info->dlpi_addr;
-      return 1;
-    }
-  }
-  return 0;
-}
-
-static void find_module(module_t* module) {
-  dl_iterate_phdr(cb_find_module, module);
-}
 
 #endif
 
@@ -328,8 +389,6 @@ typedef struct {
   int printed;
 } print_data_t;
 
-static void cb_ignore_error(void* data, const char* msg, int errnum) {}
-
 static void cb_get_symbol(
   void* data,
   uintptr_t pc,
@@ -367,17 +426,7 @@ static int cb_print_frame(
 
 static void print_frames(int with_symbols) {
 #ifdef CRASH_LIBBACKTRACE
-  // A state does not see libraries that are loaded after its first use,
-  // so the one from the warm-up is no good here.
-  struct backtrace_state* state = NULL;
-  if (with_symbols) {
-    state = backtrace_create_state(
-      NULL,
-      BACKTRACE_SUPPORTS_THREADS,
-      cb_ignore_error,
-      NULL
-    );
-  }
+  struct backtrace_state* symbols = with_symbols ? get_state() : NULL;
 #endif
 
   for (; next_frame < n_frames; ++next_frame) {
@@ -385,10 +434,10 @@ static void print_frames(int with_symbols) {
     find_module(&module);
 
 #ifdef CRASH_LIBBACKTRACE
-    if (state != NULL) {
-      print_data_t data = { state, &module, 0 };
+    if (symbols != NULL) {
+      print_data_t data = { symbols, &module, 0 };
       backtrace_pcinfo(
-        state,
+        symbols,
         module.pc,
         cb_print_frame,
         cb_ignore_error,
@@ -433,6 +482,15 @@ static slot_t slots[] = {
 
 static volatile sig_atomic_t enabled = 0;
 
+// The process survives if the previous handler repairs the cause and returns.
+// Some runtimes do this all the time.
+// Limits the output, the time, and the memory needed in this case,
+// afterwards the handler only passes on the signal.
+#define MAX_TRACES 3
+
+// Only changed by the thread that has set `busy`
+static volatile int n_traces = 0;
+
 // Set by the one thread that prints a trace
 static volatile int busy = 0;
 static pthread_t owner;
@@ -462,7 +520,14 @@ static void print_trace(void* context) {
   // The process is in an unknown state, the code below may crash as well.
   // In this case the nested handler returns to this place,
   // and we carry on with the next, less ambitious stage.
-  sigsetjmp(recover, 1);
+  if (sigsetjmp(recover, 1) != 0) {
+#ifdef CRASH_LIBBACKTRACE
+    if (stage == 2) {
+      // Interrupted while in use, perhaps in an inconsistent state
+      state = NULL;
+    }
+#endif
+  }
   can_recover = 1;
 
   // A signal that is raised by a fault kills the process if it is blocked.
@@ -493,6 +558,31 @@ static void print_trace(void* context) {
   can_recover = 0;
 }
 
+static const struct sigaction default_action = { .sa_handler = SIG_DFL };
+
+// Was the signal raised by the interrupted instruction,
+// and will it be raised again when the handler returns?
+// Only on Linux, other platforms can set a positive code for sent signals.
+static int is_repeatable(int sig, const siginfo_t* info) {
+#ifdef __linux__
+  // Reports corrupted memory that the process has not accessed yet
+#ifdef BUS_MCEERR_AO
+  if (sig == SIGBUS && info->si_code == BUS_MCEERR_AO) {
+    return 0;
+  }
+#endif
+  // Reports an invalid access some time after it happened
+#ifdef SEGV_MTEAERR
+  if (sig == SIGSEGV && info->si_code == SEGV_MTEAERR) {
+    return 0;
+  }
+#endif
+  return info->si_code > 0;
+#else
+  return 0;
+#endif
+}
+
 static void call_previous(
   const slot_t* slot,
   int sig,
@@ -502,13 +592,22 @@ static void call_previous(
   const struct sigaction* previous = &slot->previous;
 
   if (previous->sa_handler == SIG_DFL) {
-    // Blocked at this point, delivered when our handler returns
     sigaction(sig, previous, NULL);
-    raise(sig);
+    // If the instruction fails again, the core dump shows the original cause.
+    // Otherwise, the signal is blocked at this point,
+    // and delivered when our handler returns.
+    if (!is_repeatable(sig, info)) {
+      raise(sig);
+    }
     return;
   }
 
   // Mimic the environment that the kernel would have provided
+  if (previous->sa_flags & SA_RESETHAND) {
+    // Without this, a handler that relies on it and returns
+    // would be called again and again
+    sigaction(sig, &default_action, NULL);
+  }
   pthread_sigmask(SIG_BLOCK, &previous->sa_mask, NULL);
   if (previous->sa_flags & SA_NODEFER) {
     sigset_t self;
@@ -545,15 +644,22 @@ static void crash_handler(int sig, siginfo_t* info, void* context) {
     }
 
     if (acquired) {
-      owner = pthread_self();
-      end_line();
-      add_string("*** winch: caught signal ");
-      add_number((uintptr_t)sig, 10, 1);
-      add_string(" (");
-      add_string(slot->name);
-      add_string("), native stack trace:");
-      end_line();
-      print_trace(context);
+      if (n_traces < MAX_TRACES) {
+        ++n_traces;
+        owner = pthread_self();
+        end_line();
+        add_string("*** winch: caught signal ");
+        add_number((uintptr_t)sig, 10, 1);
+        add_string(" (");
+        add_string(slot->name);
+        add_string("), native stack trace:");
+        end_line();
+        print_trace(context);
+        if (n_traces == MAX_TRACES) {
+          add_string("*** winch: no more stack traces from this process");
+          end_line();
+        }
+      }
       __sync_lock_release(&busy);
     }
   }

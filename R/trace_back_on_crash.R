@@ -16,6 +16,11 @@
 #' and the process ends as it would have ended otherwise.
 #' Signals that are ignored when this function is called remain ignored.
 #'
+#' A process prints at most three traces.
+#' It can survive a signal if the handler that was active before repairs the cause,
+#' as some language runtimes do as part of their normal operation.
+#' After the third trace, signals are only passed on.
+#'
 #' Each line shows the address, the function, the source location,
 #' and the shared library with the offset, as far as they are known.
 #' The offset can be passed to `addr2line -e <library>` on Linux,
