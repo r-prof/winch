@@ -436,7 +436,7 @@ Scratch pad for information that doesn't fit elsewhere.
 
     - pending: caching for R packages, https://github.com/r-windows/rtools-packages/issues/143
 
-    - install or provide ag on msys2: https://packages.msys2.org/package/mingw-w64-x86_64-ag?repo=mingw64
+    - install or provide ag on msys2: https://packages.msys2.org/base/mingw-w64-ag
 
 - libbacktrace: implemented GitHub Actions, https://github.com/ianlancetaylor/libbacktrace/pull/51
 
