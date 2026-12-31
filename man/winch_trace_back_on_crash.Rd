@@ -39,6 +39,7 @@ Names of C++ functions are mangled, use \code{c++filt} to decode them.
 
 This feature is available on Linux and macOS if \code{\link[=winch_available]{winch_available()}} is \code{TRUE},
 but not on Windows.
+It is disabled when the winch package is unloaded.
 }
 \section{Environment variable}{
 

@@ -31,19 +31,25 @@ static const R_CallMethodDef CallEntries[] = {
   { NULL, NULL, 0 }
 };
 
+void winch_crash_unload(void);
+
+// R calls this routine before it unloads the library,
+// the signal handlers must not outlive it.
+// R only finds the routine if it is registered,
+// because dynamic lookup is turned off below.
+// It returns nothing, so it is registered for .C(), where a call is harmless.
+static const R_CMethodDef CEntries[] = {
+  { "R_unload_winch", (DL_FUNC)&winch_crash_unload, 0, NULL },
+
+  { NULL, NULL, 0, NULL }
+};
+
 SEXP init_backtrace(const char* argv0, int force);
 
 export void R_init_winch(DllInfo* dll) {
-  R_registerRoutines(dll, NULL, CallEntries, NULL, NULL);
+  R_registerRoutines(dll, CEntries, CallEntries, NULL, NULL);
   R_useDynamicSymbols(dll, FALSE);
   R_forceSymbols(dll, TRUE);
-}
-
-void winch_crash_unload(void);
-
-// The signal handlers must not outlive the library
-export void R_unload_winch(DllInfo* dll) {
-  winch_crash_unload();
 }
 
 SEXP winch_init_library(SEXP argv0, SEXP force) {

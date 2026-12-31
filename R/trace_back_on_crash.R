@@ -24,6 +24,7 @@
 #'
 #' This feature is available on Linux and macOS if [winch_available()] is `TRUE`,
 #' but not on Windows.
+#' It is disabled when the winch package is unloaded.
 #'
 #' @section Environment variable:
 #' If the environment variable `WINCH_TRACE_BACK_ON_CRASH` is set to `true` or `1`,
