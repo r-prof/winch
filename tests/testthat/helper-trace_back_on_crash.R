@@ -1,7 +1,6 @@
 skip_if_no_trace_back_on_crash <- function() {
   skip_on_cran()
-  skip_on_os("windows")
-  skip_if_not(winch_available())
+  skip_if_not(trace_back_on_crash_available())
 }
 
 # Runs code that crashes in a new process, never in the test process.
@@ -12,9 +11,13 @@ run_crash <- function(code, env = "WINCH_TRACE_BACK_ON_CRASH=") {
   path <- getNamespaceInfo(ns, "path")
   if (exists(".__DEVTOOLS__", envir = ns, inherits = FALSE)) {
     # Compiled by the load_all() in the test process
-    load <- bquote(pkgload::load_all(.(path), compile = FALSE, helpers = FALSE, quiet = TRUE))
+    # A string, because R CMD check looks for undeclared packages in the code
+    load <- sprintf(
+      "pkgload::load_all(%s, compile = FALSE, helpers = FALSE, quiet = TRUE)",
+      deparse(path)
+    )
   } else {
-    load <- bquote(library(winch, lib.loc = .(dirname(path))))
+    load <- sprintf("library(winch, lib.loc = %s)", deparse(dirname(path)))
   }
 
   dir <- tempfile("winch-crash-")
@@ -22,7 +25,7 @@ run_crash <- function(code, env = "WINCH_TRACE_BACK_ON_CRASH=") {
   on.exit(unlink(dir, recursive = TRUE))
   script <- file.path(dir, "script.R")
   err <- file.path(dir, "stderr.txt")
-  writeLines(c(deparse(load), code), script)
+  writeLines(c(load, code), script)
 
   # The shell only turns off core dumps
   cmd <- paste(
@@ -46,5 +49,23 @@ run_crash <- function(code, env = "WINCH_TRACE_BACK_ON_CRASH=") {
 
 # The call to Sys.sleep() is only reached if the signal is not delivered immediately
 raise_signal <- function(signal) {
-  sprintf("winch_call(function() { tools::pskill(Sys.getpid(), %dL); Sys.sleep(60) })", signal)
+  sprintf("winch_call(function() { %s })", raise_signal_without_winch(signal))
+}
+
+raise_signal_without_winch <- function(signal) {
+  sprintf("tools::pskill(Sys.getpid(), %dL); Sys.sleep(60)", signal)
+}
+
+# The process must end in the same way as without the feature
+expect_crash_status <- function(out, signal) {
+  reference <- run_crash(raise_signal(signal))
+  expect_no_match(reference$stderr, "winch: caught", fixed = TRUE)
+  expect_true(reference$status != 0)
+  expect_equal(out$status, reference$status)
+}
+
+expect_r_report_only <- function(out) {
+  expect_true(out$status != 0)
+  expect_match(out$stderr, "*** caught segfault ***", fixed = TRUE, all = FALSE)
+  expect_no_match(out$stderr, "winch: caught", fixed = TRUE)
 }

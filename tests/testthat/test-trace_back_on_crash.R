@@ -34,7 +34,7 @@ test_that("a crash prints a native stack trace, followed by R's own report", {
     raise_signal(11)
   ))
 
-  expect_true(out$status != 0)
+  expect_crash_status(out, 11)
   header <- grep("*** winch: caught signal 11 (SIGSEGV)", out$stderr, fixed = TRUE)
   expect_length(header, 1)
   frames <- grep("^ *#[0-9]+ 0x[0-9a-f]+", out$stderr)
@@ -52,7 +52,7 @@ test_that("a signal that R does not handle prints a native stack trace", {
 
   out <- run_crash(c("winch_trace_back_on_crash()", raise_signal(6)))
 
-  expect_true(out$status != 0)
+  expect_crash_status(out, 6)
   expect_match(out$stderr, "winch: caught signal 6 (SIGABRT)", fixed = TRUE, all = FALSE)
   expect_match(out$stderr, "^ *#[0-9]+ 0x[0-9a-f]+", all = FALSE)
 })
@@ -60,25 +60,46 @@ test_that("a signal that R does not handle prints a native stack trace", {
 test_that("a crash prints nothing extra by default or after disabling", {
   skip_if_no_trace_back_on_crash()
 
-  expect_r_report_only <- function(out) {
-    expect_true(out$status != 0)
-    expect_match(out$stderr, "*** caught segfault ***", fixed = TRUE, all = FALSE)
-    expect_no_match(out$stderr, "winch: caught", fixed = TRUE)
-  }
+  default <- run_crash(raise_signal(11))
+  expect_r_report_only(default)
 
-  expect_r_report_only(run_crash(raise_signal(11)))
-  expect_r_report_only(run_crash(c(
+  disabled <- run_crash(c(
     "winch_trace_back_on_crash()",
     "winch_trace_back_on_crash()",
     "winch_trace_back_on_crash(FALSE)",
     raise_signal(11)
-  )))
+  ))
+  expect_r_report_only(disabled)
+  expect_equal(disabled$status, default$status)
+})
+
+test_that("a crash prints nothing extra after unloading", {
+  skip_if_no_trace_back_on_crash()
+
+  default <- run_crash(raise_signal_without_winch(11))
+  expect_r_report_only(default)
+
+  unload_library <- "dyn.unload(getLoadedDLLs()[['winch']][['path']])"
+  unload_namespace <- "unloadNamespace('winch')"
+  # Unloading the namespace must not call into a library that is already gone
+  scenarios <- list(
+    unload_library,
+    unload_namespace,
+    c(unload_library, unload_namespace)
+  )
+
+  for (unload in scenarios) {
+    out <- run_crash(c("winch_trace_back_on_crash()", unload, raise_signal_without_winch(11)))
+    expect_r_report_only(out)
+    expect_equal(out$status, default$status)
+  }
 })
 
 test_that("the environment variable enables the stack trace", {
   skip_if_no_trace_back_on_crash()
 
   out <- run_crash(raise_signal(11), env = "WINCH_TRACE_BACK_ON_CRASH=true")
+  expect_crash_status(out, 11)
   expect_match(out$stderr, "winch: caught signal 11 (SIGSEGV)", fixed = TRUE, all = FALSE)
 
   out <- run_crash(raise_signal(11), env = "WINCH_TRACE_BACK_ON_CRASH=false")
