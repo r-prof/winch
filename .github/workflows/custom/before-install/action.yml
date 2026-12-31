@@ -8,8 +8,16 @@ runs:
       env:
         RHUB_PLATFORM: linux-x86_64-ubuntu-gcc
       run: |
-        sudo apt-get update
-        sudo apt-get install -y libunwind-dev
+        # The runner's package lists occasionally lack the Ubuntu index, so update and install are retried together.
+        for attempt in 1 2 3; do
+          if sudo apt-get update && sudo apt-get install -y libunwind-dev; then
+            exit 0
+          fi
+          echo "libunwind installation failed (attempt $attempt of 3)" >&2
+          [ "$attempt" -lt 3 ] && sleep 15
+        done
+        echo "::error::Could not install libunwind-dev after 3 attempts" >&2
+        exit 1
       shell: bash
 
     - name: Break libbacktrace
